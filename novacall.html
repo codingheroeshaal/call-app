@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>NovaCall – Multi User Video Meet</title>
+
+<style>
+body { margin:0; font-family:Arial; background:#111; color:white; }
+
+
+#top {
+  height:60px;
+  width:100%;
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  background:#0f1524;
+  border-bottom: #0f1524;
+}
+
+#logo {
+  height:60px;        /* BIGGER text/logo */
+  width:auto;         /* keeps aspect ratio */
+  object-fit:contain;
+}
+
+#code {
+  font-size:18px;
+  letter-spacing:2px;
+  margin:10px;
+}
+
+/* GRID */
+#grid {
+  display:grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap:10px;
+  padding:10px;
+  padding-bottom:120px;
+}
+
+.tile { position:relative; }
+
+video {
+  width:100%;
+  aspect-ratio:4/3;
+  background:black;
+  border-radius:12px;
+  object-fit:cover;
+}
+
+.hand {
+  position:absolute;
+  top:8px;
+  right:8px;
+  font-size:28px;
+  display:none;
+}
+
+/* CONTROLS */
+#controls {
+  position:fixed;
+  bottom:0;
+  left:0;
+  right:0;
+  background:#000;
+  padding:12px;
+  display:none;
+  justify-content:center;
+  gap:12px;
+  border-top:1px solid #222;
+}
+
+#controls button {
+  padding:12px 18px;
+  border-radius:50px;
+  border:none;
+  background:#333;
+  color:white;
+  cursor:pointer;
+  font-size:16px;
+}
+#controls button.active { background:#00aaff; }
+
+/* EMOJI POPUP */
+#emojiPopup {
+  position:fixed;
+  bottom:70px;
+  left:50%;
+  transform:translateX(-50%);
+  background:#222;
+  border-radius:20px;
+  padding:10px 14px;
+  display:none;
+  gap:12px;
+}
+
+#emojiPopup button {
+  background:none;
+  border:none;
+  font-size:26px;
+  cursor:pointer;
+}
+
+/* FLOATING EMOJI */
+.floatingEmoji {
+  position:fixed;
+  right:20px;
+  bottom:40px;
+  font-size:36px;
+  animation: floatUp 2s ease forwards;
+}
+
+@keyframes floatUp {
+  0% { opacity:0; transform:translateY(20px); }
+  20% { opacity:1; }
+  100% { opacity:0; transform:translateY(-140px); }
+}
+</style>
+</head>
+
+<body>
+
+  <!-- 🔥 NOVACALL LOGO -->
+ <div id="top">
+  <img id="logo" src="novacall-logo.png" alt="NovaCall">
+</div>
+
+  <div id="code"></div>
+  <button onclick="createMeeting()">➕ Create Meeting</button>
+  <button onclick="joinMeeting()">➡️ Join Meeting</button>
+</div>
+
+<div id="grid"></div>
+
+<div id="controls">
+  <button onclick="toggleMic()">🎤</button>
+  <button onclick="toggleCam()">📷</button>
+  <button onclick="toggleHand()">✋</button>
+  <button onclick="toggleEmoji()">😊</button>
+</div>
+
+<div id="emojiPopup">
+  <button onclick="sendEmoji('😎')">😎</button>
+  <button onclick="sendEmoji('🤣')">🤣</button>
+  <button onclick="sendEmoji('👍')">👍</button>
+  <button onclick="sendEmoji('👏')">👏</button>
+  <button onclick="sendEmoji('🎉')">🎉</button>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
+
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyA68VT5Uu-x6-uVItAJ_Lho7BSSiLRY0Ts",
+  authDomain: "videocall-eshaalkp.firebaseapp.com",
+  projectId: "videocall-eshaalkp",
+  storageBucket: "videocall-eshaalkp.firebasestorage.app",
+  messagingSenderId: "623417009590",
+  appId: "1:623417009590:web:f000d08d28f37e167a8d17"
+};
+
+firebase.initializeApp(firebaseConfig);
+const db = firebase.firestore();
+
+/* ---- REST OF YOUR JS (UNCHANGED & WORKING) ---- */
+let localStream, roomId;
+let myId = Math.random().toString(36).slice(2);
+let peers = {};
+let emojiOpen=false;
+
+const grid=document.getElementById("grid");
+const codeBox=document.getElementById("code");
+const controls=document.getElementById("controls");
+const emojiPopup=document.getElementById("emojiPopup");
+
+/* ROOM CODE */
+function generateRoomCode(){
+  const L="ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  const p=n=>Array.from({length:n},()=>L[Math.floor(Math.random()*26)]).join("");
+  return `${p(3)}-${p(3)}-${p(3)}`;
+}
+
+/* CREATE */
+async function createMeeting(){
+  let code, exists=true;
+  while(exists){
+    code=generateRoomCode();
+    const d=await db.collection("rooms").doc(code).get();
+    exists=d.exists;
+  }
+  joinRoom(code,true);
+}
+
+/* JOIN */
+async function joinMeeting(){
+  const code=prompt("Enter meeting code:");
+  if(!code) return;
+  const snap=await db.collection("rooms").doc(code).get();
+  if(!snap.exists) return alert("❌ Meeting not found");
+  joinRoom(code,false);
+}
+
+/* CORE */
+async function joinRoom(code,isCreator){
+  roomId=code;
+  codeBox.textContent="Meeting Code: "+code;
+  controls.style.display="flex";
+
+  const roomRef=db.collection("rooms").doc(roomId);
+  if(isCreator) await roomRef.set({created:Date.now()});
+
+  localStream=await navigator.mediaDevices.getUserMedia({video:true,audio:true});
+  addVideo(myId,localStream,true);
+
+  await roomRef.collection("users").doc(myId).set({joined:Date.now(),hand:false});
+
+  roomRef.collection("users").onSnapshot(s=>{
+    s.docChanges().forEach(c=>{
+      const uid=c.doc.id;
+      if(uid===myId) return;
+      if(c.type==="added") createPeer(uid,myId<uid);
+      updateHand(uid,c.doc.data().hand);
+    });
+  });
+
+  roomRef.collection("signals").onSnapshot(s=>{
+    s.docChanges().forEach(async c=>{
+      const d=c.doc.data();
+
+      if(d.type==="emoji"){ showEmoji(d.emoji); c.doc.ref.delete(); return; }
+      if(d.to!==myId) return;
+
+      const pc=peers[d.from];
+      if(!pc) return;
+
+      if(d.offer){
+        await pc.setRemoteDescription(d.offer);
+        const a=await pc.createAnswer();
+        await pc.setLocalDescription(a);
+        roomRef.collection("signals").add({from:myId,to:d.from,answer:a});
+      }
+      if(d.answer) await pc.setRemoteDescription(d.answer);
+      if(d.candidate) await pc.addIceCandidate(d.candidate);
+      c.doc.ref.delete();
+    });
+  });
+}
+
+/* PEER */
+function createPeer(uid,call){
+  const pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});
+  peers[uid]=pc;
+  localStream.getTracks().forEach(t=>pc.addTrack(t,localStream));
+  pc.ontrack=e=>addVideo(uid,e.streams[0]);
+  pc.onicecandidate=e=>e.candidate &&
+    db.collection("rooms").doc(roomId).collection("signals")
+      .add({from:myId,to:uid,candidate:e.candidate});
+  if(call) pc.createOffer().then(o=>{
+    pc.setLocalDescription(o);
+    db.collection("rooms").doc(roomId).collection("signals")
+      .add({from:myId,to:uid,offer:o});
+  });
+}
+
+/* VIDEO */
+function addVideo(id,stream,muted){
+  if(document.getElementById("t_"+id)) return;
+  const t=document.createElement("div");
+  t.className="tile"; t.id="t_"+id;
+  const v=document.createElement("video");
+  v.autoplay=true; v.muted=muted; v.srcObject=stream;
+  const h=document.createElement("div");
+  h.className="hand"; h.id="h_"+id; h.textContent="✋";
+  t.append(v,h); grid.appendChild(t);
+}
+
+/* CONTROLS */
+function toggleMic(){ localStream.getAudioTracks().forEach(t=>t.enabled=!t.enabled); }
+function toggleCam(){ localStream.getVideoTracks().forEach(t=>t.enabled=!t.enabled); }
+function toggleHand(){
+  const ref=db.collection("rooms").doc(roomId).collection("users").doc(myId);
+  ref.get().then(d=>{
+    const v=!d.data().hand;
+    ref.update({hand:v}); updateHand(myId,v);
+  });
+}
+function updateHand(id,v){
+  const h=document.getElementById("h_"+id);
+  if(h) h.style.display=v?"block":"none";
+}
+
+/* EMOJI */
+function toggleEmoji(){ emojiOpen=!emojiOpen; emojiPopup.style.display=emojiOpen?"flex":"none"; }
+function sendEmoji(e){
+  db.collection("rooms").doc(roomId).collection("signals").add({type:"emoji",emoji:e});
+  showEmoji(e); toggleEmoji();
+}
+function showEmoji(e){
+  const d=document.createElement("div");
+  d.className="floatingEmoji"; d.textContent=e;
+  document.body.appendChild(d);
+  setTimeout(()=>d.remove(),2000);
+}
+</script>
+
+</body>
+</html>
